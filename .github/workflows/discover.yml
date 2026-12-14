@@ -1,0 +1,53 @@
+name: Discover Apple Stores
+on:
+  schedule:
+    - cron: "23 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: catalog-discovery
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Test importer
+        run: node --test tests/catalog.test.mjs
+      - name: Compare latest public feed
+        run: node scripts/catalog.mjs discover
+      - name: Preserve edits on any outstanding review
+        id: review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(gh pr list --head automation/catalog --base main --state open --json number --jq 'length')
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          if [ "$count" != "0" ]; then
+            echo "Existing review left unchanged. New proposals resume after it closes." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Propose catalog changes
+        if: steps.review.outputs.count == '0'
+        uses: peter-evans/create-pull-request@v8
+        with:
+          branch: automation/catalog
+          base: main
+          add-paths: stores.json
+          commit-message: Update store catalog from All The Places
+          title: Review Apple Store catalog changes
+          body: |
+            See the [discovery report](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) for changed and missing IDs.
+            - Verify new stores against Apple. Fill in openedDate (YYYY-MM-DD) and check English names and addresses.
+            - Check photos and weekly hours. Mark confirmed permanent closures with closedDate; never delete IDs.
+            - Run `node scripts/catalog.mjs check` on the edited branch before merging.
+            Merging into main republishes the catalog after validation.

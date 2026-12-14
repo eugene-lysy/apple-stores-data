@@ -1,0 +1,58 @@
+name: Publish Apple Store catalog
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - stores.json
+      - scripts/catalog.mjs
+      - tests/catalog.test.mjs
+      - .github/workflows/pages.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-pages
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: node --test tests/catalog.test.mjs
+      - name: Check history and prepare only the JSON file
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]]; then
+            git show "$BEFORE:stores.json" > "$RUNNER_TEMP/previous.json"
+            node scripts/catalog.mjs publish "$RUNNER_TEMP/previous.json"
+          else
+            node scripts/catalog.mjs publish
+          fi
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+  deploy:
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+      contents: read
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}stores.json
+    steps:
+      - id: publish
+        uses: actions/deploy-pages@v4
